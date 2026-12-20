@@ -1,2 +1,119 @@
 # RateMovie
-Set and check your movie &amp; TV ratings on TMDb, IMDb and Letterboxd in one go. Scriptable for iOS.
+
+Rate or check your rating a movie or TV show once on your iPhone, and send the rating to **TMDb**, **IMDb** and **Letterboxd**.
+
+It is a single script for [Scriptable](https://scriptable.app), a free iOS app that runs JavaScript. You can start it from the share sheet in Callsheet or IMDb, or run it on its own and type a title.
+
+> **Unofficial.** This is a personal project, not affiliated with any of the services it uses. Please read [IMDb and its terms](#imdb-and-its-terms) before using the IMDb option.
+
+## What it does
+
+- Takes a shared link, the clipboard, or a typed title. Adding a year helps: `Dune (2021)`.
+- Opens an exact link straight on the ratings screen. A typed title shows a list to pick from.
+- Shows what you have already rated the title on TMDb and IMDb.
+- Asks before overwriting a different rating, and sends nothing if the rating is the same.
+- Lets you tick which services to use, and remembers your choice.
+- Returns you to Callsheet or IMDb afterwards, if you shared from those iOS apps.
+
+| Service | Movies | TV shows | How the rating is sent |
+|---|---|---|---|
+| TMDb | Yes | Yes | Official API |
+| IMDb | Yes | Yes | Presses the buttons on IMDb's own web page, in a web view you are signed in to |
+| Letterboxd | Yes | No | Opens the Letterboxd app with the rating filled in (half of your score, in stars). You save it there |
+
+## What you need
+
+- An iPhone with [Scriptable](https://apps.apple.com/app/id1405459188). The steps below were written for version 1.8.
+- A free [TMDb](https://www.themoviedb.org) account and API Read Access Token. TMDb is always needed, because it is also used to find titles.
+- Optional: an IMDb account.
+- Optional: the Letterboxd app.
+
+## Install
+
+### 1. Add the script
+
+Either:
+
+- save `Rate Movie.js` to the **Scriptable** folder in iCloud Drive, or
+- tap **+** in Scriptable, paste in the contents of `Rate Movie.js`, and name the script `Rate Movie`.
+
+### 2. Get a TMDb token
+
+1. Sign in to TMDb and open [Settings > API](https://www.themoviedb.org/settings/api).
+2. Request an API key if you don't have one.
+3. Copy the **API Read Access Token**. This is the long one, not the short API key.
+
+### 3. Run it once
+
+1. Run the script and paste the token when asked.
+2. Approve the script on the TMDb page that opens, then close the page.
+3. Rate something. If IMDb is ticked, you will be offered an IMDb sign-in. Tick **Keep me signed in**, then close the page.
+
+### 4. Add it to the share sheet
+
+In the Shortcuts app, create a shortcut named `Rate Movie`:
+
+1. In the shortcut's details, turn on **Show in Share Sheet**, and set it to receive **URLs** and **Text**.
+2. Set **If there's no input** to **Get Clipboard**.
+3. Add Scriptable's **Run Script** action and set it up like this:
+
+| Setting | Value |
+|---|---|
+| Script | Rate Movie |
+| Input type | Text, with **Shortcut Input** in the field |
+| Allow Long Running | On |
+| Open When Run | On |
+
+If the script is a favourite in Scriptable, the script picker shows it as an icon at the top rather than in the list.
+
+## Use
+
+1. In Callsheet or IMDb, open a title and tap **Share > Rate Movie**.
+2. Check the ticks, then tap a rating from 10 to 1.
+3. Answer the overwrite question if there is one.
+4. Tap the button to go back.
+
+To rate something else, tap **‹** on the ratings screen and type a title.
+
+## Privacy
+
+- The script contains no keys or passwords. Your TMDb token and session are kept in the iOS Keychain.
+- You type your IMDb password into IMDb's own page. The script never reads or stores it.
+- There is no server and no analytics. The script only talks to TMDb and IMDb, and opens other apps by link.
+- Clipboard text is not sent anywhere until you tap **Search**. The exception is a Callsheet, IMDb or TMDb link, which is looked up straight away.
+
+## Limits
+
+- It rates whole shows, not single seasons or episodes.
+- The IMDb step depends on the layout of IMDb's page, so a redesign can break it. TMDb and Letterboxd would keep working.
+- IMDb can take a few seconds to load. It starts loading while you choose a rating.
+
+## Troubleshooting
+
+| Problem | Try |
+|---|---|
+| The shortcut opens a blank page | Check that the **Run Script** action has Rate Movie selected |
+| "TMDb sign-in failed" | Close the list and run the script again to reconnect |
+| "IMDb didn't save it", signed out | Tap **Sign in to IMDb and retry**, and tick **Keep me signed in** |
+| "IMDb didn't save it", other reasons | Tap **Show the page and retry**. You can also tap the star yourself while the page is open |
+
+If it still fails, open an issue with the **Reason** line, your iOS version and your Scriptable version. Never post your TMDb token.
+
+## IMDb and its terms
+
+IMDb has no public API for submitting ratings. This script loads the title's page and presses the rating buttons for you, one title at a time, when you ask it to.
+
+[IMDb's conditions of use](https://www.imdb.com/conditions) restrict robots, screen scraping and similar tools without written consent. Read them and decide for yourself, as you use this option at your own risk. To leave IMDb out, untick it. Its page is then never loaded.
+
+## Credits
+
+- This product uses the TMDB API but is not endorsed or certified by TMDB. Title data and posters come from [TMDB](https://www.themoviedb.org).
+- Letterboxd opens through its published [x-callback-url links](https://github.com/Letterboxd/letterboxd-ios-x-callback-url).
+- Runs in [Scriptable](https://scriptable.app) by Simon B. Støvring.
+- Works with links from [Callsheet](https://callsheetapp.com) by Casey Liss.
+
+All names and trademarks belong to their owners.
+
+## Licence
+
+[MIT](LICENSE.txt)
