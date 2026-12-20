@@ -1,6 +1,6 @@
 // Rate Movie: one 1-10 rating for a movie or TV show, sent to the services you tick.
 // Runs in Scriptable on iPhone. Secrets stay in the iOS Keychain.
-// Version 1.1.1 (20 December 2026)
+// Version 1.2.0 (20 December 2026)
 //
 // TMDb: official API. This product uses the TMDB API but is not endorsed or certified
 //       by TMDB.
@@ -21,8 +21,17 @@ const SERVICES = ["TMDb", "IMDb", "Letterboxd"]
 const TMDB_TRIES = 3
 const TMDB_TIMEOUT_S = 10 // how long TMDb may stay silent before it is asked again
 const IMDB_LOAD_MS = 12000 // how long a page gets before it is reloaded, once
-const IMDB_CLEAR_MS = 2000 // how long "no rating" must hold before it is believed
-const IMDB_KEPT_MS = 3000 // how long a change must hold if IMDb's answer can't be seen
+const IMDB_LOOK_MS = 100 // how often the page is asked what it shows
+// How many looks in a row must agree before they are believed: once IMDb has clearly
+// answered, or if that can't be seen. This isn't counted in seconds, as iOS can pause
+// everything for a while.
+const IMDB_SURE = 4
+const IMDB_UNSURE = 30
+const PATIENCE_MS = 8000 // how long a save may take before the list comes back to show it
+
+// Change these to any sound listed at docs.scriptable.app/notification, or null for none.
+const SOUND_SAVED = "event"
+const SOUND_FAILED = "piano_error"
 
 // ---------- small helpers ----------
 
@@ -164,9 +173,21 @@ function imdbPage() {
   return imdbView
 }
 
-// The page that is open: for which title, which try it is, when it started, and
-// since when it has clearly shown whether you rated the title (0: not yet).
-let imdb = { id: null, tries: 0, startedAt: 0, clearSince: 0 }
+// Starts the web view and the connection to IMDb while a title is still being looked up.
+async function warmUpImdb() {
+  try {
+    if (!imdbView) await imdbPage().loadHTML('<link rel="preconnect" href="https://www.imdb.com">')
+  } catch (e) { /* the title's page still loads, only no sooner */ }
+}
+
+// The page that is open: for which title, which try it is, when it started, whether it
+// has been seen loading your rating, and for how many looks in a row it has been done.
+const noPage = () => ({ id: null, tries: 0, startedAt: 0, sawLoading: false, doneLooks: 0 })
+let imdb = noPage()
+
+// Whether "no rating" can be believed yet. A page that was seen loading your rating has
+// IMDb's answer once that stops.
+const settled = () => imdb.doneLooks >= (imdb.sawLoading ? IMDB_SURE : IMDB_UNSURE)
 
 async function signInToImdb() {
   await letImdbSleep()
@@ -180,7 +201,7 @@ async function signInToImdb() {
 // ratings page, which has the same star button and half the code of the main one.
 async function openOnImdb(id, tries = 1) {
   const again = imdb.id === id
-  const mine = imdb = { id, tries, startedAt: Date.now(), clearSince: 0 }
+  const mine = imdb = { ...noPage(), id, tries, startedAt: Date.now() }
   if (again) {
     // Mark the old page, so it isn't mistaken for the new one while that loads.
     const mark = imdbPage().evaluateJavaScript("window.rateMovieOld = true; 0", false)
@@ -207,6 +228,13 @@ function imdbScript(id, action, rating, replaces, pressedAt) {
       var m = b.textContent.match(/\\d+/);
       if (m && shown === null) shown = Number(m[0]);
     });
+    // The page's own data says whether you are signed in. If that is ever missing, go by
+    // the links, but not while the page is still arriving.
+    var data = document.getElementById("__NEXT_DATA__");
+    var flag = data && data.textContent.match(/"account":\\{[^{}]*"isLoggedIn":(true|false)/);
+    var signedIn = flag ? flag[1] === "true" : all('a[href*="/registration/logout"]').length > 0;
+    var signedOut = flag ? !signedIn : !signedIn && document.readyState !== "loading" &&
+      all('a[href*="/registration/signin"]').length > 0;
     // While your rating loads, the page shows a spinner and already says "Rate".
     var loading = !bars.length ||
       all('[data-testid="rating-button__loading"], [data-testid="hero-rating-bar__loading"]').length > 0;
@@ -240,8 +268,7 @@ function imdbScript(id, action, rating, replaces, pressedAt) {
     return JSON.stringify({
       shown: shown, loading: loading, found: bars.length > 0, box: !!openBox(), pressed: pressed,
       now: now, answered: answered,
-      account: all('a[href*="/registration/logout"]').length ? "signed in"
-        : all('a[href*="/registration/signin"]').length ? "signed out" : "unclear"
+      account: signedIn ? "signed in" : signedOut ? "signed out" : "unclear"
     });
   })()`
 }
@@ -255,7 +282,8 @@ async function imdbDo(id, action = "look", rating = null, replaces = null, press
     const script = imdbScript(id, action, rating, replaces, pressedAt)
     state = JSON.parse(await withTimeout(imdbPage().evaluateJavaScript(script, false), 3000, "IMDb page"))
   } catch (e) { /* still loading, or paused */ }
-  page.clearSince = state && !state.loading ? page.clearSince || Date.now() : 0
+  if (state && state.found && state.loading) page.sawLoading = true
+  page.doneLooks = state && !state.loading ? page.doneLooks + 1 : 0
   return state
 }
 
@@ -295,7 +323,10 @@ const imdbTrouble = state =>
 const MOVED_ON = { why: "another title was opened", account: "unclear" }
 let reading = null
 function readImdb(id) {
-  if (!reading || reading.id !== id) reading = { id, result: readImdbPage(id) }
+  if (!reading || reading.id !== id) {
+    const result = readImdbPage(id).catch(e => ({ why: e.message, account: "unclear" }))
+    reading = { id, result }
+  }
   return reading.result
 }
 
@@ -310,8 +341,8 @@ async function readImdbPage(id) {
     if (imdb.id !== id) return MOVED_ON
     if (state && state.shown !== null) answer = { rating: state.shown }
     else if (state && state.account === "signed out") answer = { why: "signed out", account: "signed out" }
-    else if (imdb.clearSince && Date.now() - imdb.clearSince >= IMDB_CLEAR_MS) answer = { rating: null }
-    else if (Date.now() - imdb.startedAt <= IMDB_LOAD_MS) await sleep(250)
+    else if (settled()) answer = { rating: null }
+    else if (imdb.doneLooks || Date.now() - imdb.startedAt <= IMDB_LOAD_MS) await sleep(IMDB_LOOK_MS)
     else if (imdb.tries === 1) await openOnImdb(id, 2)
     else answer = { why: imdbTrouble(state), account: state ? state.account : "unclear" }
   }
@@ -327,27 +358,26 @@ async function readImdbPage(id) {
 // IMDb refuses. So it counts once IMDb has answered and the page still shows it.
 const NOT_KEPT = { ok: false, why: "IMDb didn't keep the change", account: "signed in" }
 async function pressStars(id, rating, replaces, go = { on: true }) {
-  let step = "open", openedAt = 0, pressedAt = Infinity, rightSince = 0, answered = false, state = null
+  let step = "open", openedAt = 0, pressedAt = Infinity, rightLooks = 0, answeredLooks = 0, state = null
   let until = Date.now() + IMDB_LOAD_MS
   while (go.on && Date.now() < until) {
     let action = step
     if (step === "open" && state && state.box) action = rating === null ? "remove" : "star"
     else if (step === "open") action = Date.now() - openedAt > 1500 ? "open" : "look"
-    if (step === "send" && !(imdb.clearSince && Date.now() - imdb.clearSince >= IMDB_CLEAR_MS)) action = "look"
-    if (step === "sent") action = "look"
+    if (step === "send" && !settled() || step === "sent") action = "look"
 
     state = await imdbDo(id, action, rating, replaces, pressedAt)
     if (state) {
       const right = state.found && !state.loading && state.shown === rating
-      rightSince = right ? rightSince || Date.now() : 0
-      const held = right ? Date.now() - rightSince : 0
+      rightLooks = right ? rightLooks + 1 : 0
       if (step === "sent") {
-        if (right && answered || held >= IMDB_KEPT_MS) return { ok: true, changed: true }
-        answered = answered || state.answered // believed at the next look, if it still holds
+        if (state.answered) answeredLooks++
+        const kept = answeredLooks >= IMDB_SURE || rightLooks >= IMDB_UNSURE
+        if (right && kept) return { ok: true, changed: true }
         // Answered, but the old rating is back: IMDb refused, so don't wait much longer.
-        if (answered && !right && !state.loading) until = Math.min(until, Date.now() + 1500)
+        if (answeredLooks && !right && !state.loading) until = Math.min(until, Date.now() + 1500)
       } else {
-        if (right && rating !== null || held >= IMDB_CLEAR_MS) return { ok: true, changed: false }
+        if (right && (rating !== null || settled())) return { ok: true, changed: false }
         if (state.shown !== null && state.shown !== replaces && !right) {
           return { ok: false, why: `it already has a rating of ${state.shown}`, current: state.shown }
         }
@@ -359,14 +389,13 @@ async function pressStars(id, rating, replaces, go = { on: true }) {
         if (action === "send" || action === "remove") {
           step = "sent"
           pressedAt = state.now
-          rightSince = 0
           until = Date.now() + IMDB_LOAD_MS
         }
       } else if (step === "send" && !state.box) {
         step = "open" // the page was replaced, and the box went with it
       }
     }
-    await sleep(state && state.pressed ? 100 : 250)
+    await sleep(IMDB_LOOK_MS)
   }
   if (step === "sent") return NOT_KEPT
   return { ok: false, why: imdbTrouble(state), account: state ? state.account : "unclear" }
@@ -404,20 +433,24 @@ async function showImdb(id, rating, replaces) {
   }
 }
 
-// Whether the page shows this rating (null for none) and goes on showing it.
+// Whether the page shows this rating (null for none) and goes on showing it. It may
+// need a moment to answer after it has been closed.
 async function keptOnImdb(id, rating) {
-  for (const start = Date.now(); ; await sleep(250)) {
+  let looks = 0
+  for (const until = Date.now() + IMDB_LOAD_MS; Date.now() < until; await sleep(IMDB_LOOK_MS)) {
     const state = await imdbDo(id)
     if (state && (!state.found || state.loading || state.shown !== rating)) return false
-    if (Date.now() - start >= IMDB_KEPT_MS) return !!state
+    looks = state ? looks + 1 : 0
+    if (looks === IMDB_UNSURE) return true
   }
+  return false
 }
 
 // Ends whatever is still going on with the page.
 async function leaveImdb() {
   const last = reading
   reading = null
-  imdb = { id: null, tries: 0, startedAt: 0, clearSince: 0 }
+  imdb = noPage()
   await letImdbSleep()
   if (last) await last.result
 }
@@ -573,11 +606,24 @@ async function changeOnTmdb(item, rating) {
 
 // ---------- the list ----------
 
-const BLUE = new Color("#0A84FF")
-const AMBER = new Color("#FF9F0A")
+const BLUE = Color.dynamic(new Color("#007AFF"), new Color("#0A84FF"))
+const AMBER = Color.dynamic(new Color("#B25000"), new Color("#FF9F0A"))
 
-// One row of left-aligned columns. Tapping it runs onTap and keeps the list open.
-function listRow(height, cells, onTap) {
+// The stars, from red for 1 to green for 10. Each has a darker colour for light mode.
+const STARS = [
+  ["#D50017", "#FE0A20"], ["#C83F03", "#FD5204"], ["#BE5904", "#F97707"], ["#B66C06", "#F69309"],
+  ["#AE7C02", "#F0AD0B"], ["#9B8601", "#DABD0A"], ["#808C05", "#B0C100"], ["#5D8E02", "#7BBB08"],
+  ["#338E04", "#41B104"], ["#008A2A", "#06A234"],
+].map(([light, dark]) => Color.dynamic(new Color(light), new Color(dark)))
+
+// What iOS's bars take from the height of the screen, with a little to spare. On an
+// iPhone 17 Pro that is 150 of its 874 points: 116 at the top and 34 at the bottom.
+const BARS = 160
+const TITLE = 84 // the height of the row with the poster
+
+// One row of left-aligned columns. Tapping it runs onTap. Only a tap can close the list,
+// so a row that should do that has to say so beforehand, with closes.
+function listRow(height, cells, onTap, closes = false) {
   const row = new UITableRow()
   row.height = height
   for (const c of cells) {
@@ -592,7 +638,7 @@ function listRow(height, cells, onTap) {
     cell.leftAligned()
   }
   if (onTap) {
-    row.dismissOnSelect = false
+    row.dismissOnSelect = closes
     row.onSelect = () => { onTap() }
   }
   return row
@@ -606,8 +652,8 @@ function headerRow(text) {
 
 const textRow = (height, text, size, color) =>
   listRow(height, [{ text, width: 100, font: Font.systemFont(size), color }])
-const boldRow = (height, text, size, color, onTap) =>
-  listRow(height, [{ text, width: 100, font: Font.boldSystemFont(size), color }], onTap)
+const boldRow = (height, text, size, color, onTap, closes) =>
+  listRow(height, [{ text, width: 100, font: Font.boldSystemFont(size), color }], onTap, closes)
 
 const posterCell = (item, width) =>
   item.image ? { image: item.image, width } : { text: item.type === "tv" ? "📺" : "🎬", width }
@@ -629,6 +675,7 @@ function savedServices() {
 // from is the app you shared from, or null.
 async function runList(text, from) {
   let table = null
+  let open = false // whether the list is on screen, and staying there
   let view = "home"
   let typed = "" // what you last typed, so the box doesn't start with clipboard text
   let chosen = savedServices()
@@ -644,6 +691,7 @@ async function runList(text, from) {
   let next = null // what the row that closed the list wants to happen
 
   function draw() {
+    if (!open) return
     table.removeAllRows()
     const rows = { home: homeRows, opening: openingRows, ratings: ratingRows, saving: savingRows }[view]()
     rows.forEach(row => table.addRow(row))
@@ -654,12 +702,12 @@ async function runList(text, from) {
     draw()
   }
 
-  // Rows that close the list, as only a tap can.
-  function closingRow(height, cells, what) {
-    const row = listRow(height, cells)
-    row.onSelect = () => { next = what }
-    return row
+  // Rows that close the list, and say what to do next.
+  function leave(what) {
+    next = what
+    open = false
   }
+  const closingRow = (height, cells, what) => listRow(height, cells, () => leave(what), true)
   const closingText = (text, what) =>
     closingRow(56, [{ text, width: 100, font: Font.boldSystemFont(20), color: BLUE }], what)
 
@@ -735,9 +783,10 @@ async function runList(text, from) {
     searching = true
     note = "Searching…"
     show(exact ? "opening" : "home")
-    // An IMDb link already says which page to load.
+    // An IMDb link already says which page to load. Any other has to be looked up first.
     const imdbId = text.match(IMDB_ID)
     if (imdbId) startImdb(imdbId[0])
+    else if (usesImdb()) warmUpImdb()
 
     let found = []
     let problem = ""
@@ -763,26 +812,28 @@ async function runList(text, from) {
   }
 
   // Posters are kept on the titles, so a redraw doesn't load them again. They are drawn
-  // whatever you have tapped since, and a slow one doesn't hold up the rest.
+  // a few at a time, so a slow one doesn't hold up the rest. One that isn't on the
+  // screen you are on isn't drawn, as a redraw can swallow a tap.
   async function loadPosters(found) {
+    let loading = true
+    let fresh = false
     const all = Promise.all(found.filter(t => t.poster).map(async t => {
       try {
         t.image = await retry(() => new Request("https://image.tmdb.org/t/p/w154" + t.poster).loadImage())
+        if (view === "home" || t === item) fresh = true
       } catch (e) { /* the icon stays */ }
-    })).then(() => true)
-    const ready = await Promise.race([all, sleep(600)])
-    draw()
-    if (ready) return
-    await all
-    draw()
+    })).then(() => { loading = false })
+    while (loading) {
+      await Promise.race([all, sleep(600)])
+      if (fresh) draw()
+      fresh = false
+    }
   }
 
   // ----- ratings -----
 
-  function startImdb(id) {
-    if (id && chosen.includes("IMDb") && getKey(KEY_IMDB_SETUP)) return readImdb(id)
-    return null
-  }
+  const usesImdb = () => chosen.includes("IMDb") && !!getKey(KEY_IMDB_SETUP)
+  const startImdb = id => (id && usesImdb() ? readImdb(id) : null)
 
   // Gets a title's details once, and IMDb's page going, unless you have moved on.
   async function prepare(t, mine) {
@@ -835,31 +886,48 @@ async function runList(text, from) {
     return imdbNow && !imdbNow.why ? "Not rated yet" : "Not rated on TMDb yet"
   }
 
+  // What you could do next, or why IMDb's rating isn't there.
+  function ratedHint(tmdb, imdb) {
+    if (usesImdb() && imdbIdOf(item.details) && !imdbNow) return "Checking IMDb…"
+    if (imdbNow && imdbNow.why) return `Couldn't check IMDb: ${imdbNow.why}`
+    if (!tmdb && !imdb) return "Tap a rating"
+    const missing = !tmdb && chosen.includes("TMDb") ? "TMDb" : !imdb && imdbNow ? "IMDb" : null
+    if (missing && Number.isInteger(tmdb || imdb)) return `Not on ${missing} yet. Tap ${tmdb || imdb} to add it`
+    return "Tap a new rating to change it"
+  }
+
+  // Whether it is already clear that IMDb won't work out.
+  const imdbIsOut = () => chosen.includes("IMDb") &&
+    (!usesImdb() || !imdbIdOf(item.details) || !!(imdbNow && imdbNow.why))
+
+  // Whether tapping this rating can close the list, save and take you back. That needs an
+  // app to go back to, and nothing to ask or tell you, such as a different old rating.
+  function canClose(rating) {
+    const differs = (service, old) => chosen.includes(service) && !!old && old !== rating
+    const canSend = chosen.some(s => s !== "Letterboxd" || item.type === "movie")
+    return !!from && canSend && !imdbIsOut() &&
+      !differs("TMDb", tmdbRatingOf(item.details)) && !differs("IMDb", imdbNow && imdbNow.rating)
+  }
+
   // Every row keeps its height, so nothing moves under your finger when IMDb's
   // answer arrives. They are sized to fit without scrolling, with room for the last
-  // row even while it isn't there. (On the smallest iPhones only that one is cut off.)
+  // row even while it isn't there.
   function ratingRows() {
-    const TITLE = 96, RATED = 64, TICKS = 44, CLEAR = 44
-    const BARS = 160 // status bar, title bar and home indicator
+    const RATED = 56, TICKS = 44, CLEAR = 44
     const fit = Math.floor((Device.screenSize().height - BARS - TITLE - RATED - TICKS - CLEAR) / 10)
-    const height = Math.max(30, Math.min(64, fit))
+    const height = Math.max(30, Math.min(60, fit))
     const onTmdb = tmdbRatingOf(item.details)
     const onImdb = (imdbNow && imdbNow.rating) || null
-    const waiting = chosen.includes("IMDb") && imdbIdOf(item.details) && getKey(KEY_IMDB_SETUP) && !imdbNow
 
     const rated = listRow(RATED, [
       {
-        text: ratedText(onTmdb, onImdb),
-        small: waiting ? "Checking IMDb…"
-          : imdbNow && imdbNow.why ? `Couldn't check IMDb: ${imdbNow.why}`
-          : onTmdb || onImdb ? "Tap a new rating to change it" : "Tap a rating",
-        width: 76,
-        font: onTmdb || onImdb ? Font.boldSystemFont(19) : Font.systemFont(17),
+        text: ratedText(onTmdb, onImdb), small: ratedHint(onTmdb, onImdb), width: 70,
+        font: onTmdb || onImdb ? Font.boldSystemFont(17) : Font.systemFont(17),
         color: onTmdb || onImdb ? AMBER : Color.gray(),
       },
       {
-        text: "Cancel", width: 24, font: Font.boldSystemFont(19), color: BLUE,
-        closes: true, onTap: () => { next = "back" },
+        text: "Cancel", width: 30, font: Font.boldSystemFont(17), color: BLUE,
+        closes: true, onTap: () => leave("back"),
       },
     ])
 
@@ -867,7 +935,7 @@ async function runList(text, from) {
       listRow(TITLE, [
         { text: "‹", width: 8, font: Font.systemFont(30), color: BLUE },
         posterCell(item, 18),
-        { text: item.title, small: `${labelOf(item)} · ${item.year}`, width: 74, font: Font.boldSystemFont(19) },
+        { text: item.title, small: `${labelOf(item)} · ${item.year}`, width: 74, font: Font.boldSystemFont(18) },
       ], () => { latest++; show("home") }),
       rated,
       listRow(TICKS, SERVICES.map(s => ({
@@ -876,42 +944,48 @@ async function runList(text, from) {
     ]
     for (let n = 10; n >= 1; n--) {
       const yours = n === onTmdb || n === onImdb ? "  ‹ yours" : ""
+      const closes = canClose(n)
       rows.push(listRow(height, [
         { text: String(n), width: 15, font: Font.boldSystemFont(22) },
-        { text: "★".repeat(n) + yours, width: 85, font: Font.systemFont(20), color: Color.orange() },
-      ], () => rate(n)))
+        { text: "★".repeat(n) + yours, width: 85, font: Font.systemFont(20), color: STARS[n - 1] },
+      ], () => rate(n, closes), closes))
     }
     if ((chosen.includes("TMDb") && onTmdb) || (chosen.includes("IMDb") && onImdb)) {
-      rows.push(boldRow(CLEAR, "Clear rating", 18, AMBER, () => rate(null)))
+      rows.push(boldRow(CLEAR, "Clear rating", 17, AMBER, () => rate(null)))
     }
     return rows
   }
 
-  // rating is 1 to 10, or null to clear it.
-  async function rate(rating) {
+  // rating is 1 to 10, or null to clear it. closes: whether the tap also closes the list.
+  async function rate(rating, closes = false) {
     if (job) return // a second tap on the way out
     if (!chosen.length) {
       await ask("Tick at least one service", "", [], "OK")
       return
     }
     latest++
-    job = { rating, services: chosen, lines: {}, question: null, trouble: null, agreed: null, done: false }
+    // quick: the list was closed by tapping a rating or an answer, not by you
+    job = { rating, services: chosen, lines: {}, question: null, agreed: null, quick: closes }
+    if (closes) open = false
     view = "saving"
     run(save)
   }
 
   // ----- saving -----
 
+  // job.done: it has ended. job.seen: and the list has shown you how.
   function run(work) {
-    Object.assign(job, { done: false, trouble: null, problem: null })
+    Object.assign(job, { done: false, seen: false, trouble: null, problem: null })
     job.finished = work()
       .catch(e => {
         console.error(e)
         job.problem = e.message
+        for (const s of Object.keys(job.lines)) if (job.lines[s].endsWith("…")) job.lines[s] = badLine()
       })
       .then(() => {
         job.done = true
         draw()
+        if (open) announce()
       })
     draw()
   }
@@ -921,6 +995,9 @@ async function runList(text, from) {
     draw()
   }
 
+  // Whether something you asked for didn't happen.
+  const failed = () => !!job.problem || Object.values(job.lines).some(line => line.startsWith("✗"))
+  const badLine = () => (job.rating === null ? "✗ not cleared" : "✗ not saved")
   const doneLine = was => (job.rating === null ? "✓ cleared" : "✓ saved") + (was ? ` (was ${was})` : "")
   const sameLine = () => (job.rating === null ? "✓ no rating to clear" : `✓ already ${job.rating}`)
 
@@ -972,7 +1049,10 @@ async function runList(text, from) {
     let agreed = true
     if (Object.keys(old).length) {
       agreed = await askToChange(old, rating !== null && read && read.rating === null ? "IMDb" : "")
-      if (agreed === null) return
+      if (agreed === null) {
+        for (const s of services) if (job.lines[s] === "waiting…") say(s, "not changed")
+        return
+      }
     }
     if (old.TMDb) {
       if (agreed) sending.push(sendToTmdb())
@@ -992,7 +1072,7 @@ async function runList(text, from) {
 
   function imdbFailed({ why, account }) {
     job.trouble = { why, account }
-    say("IMDb", job.rating === null ? "✗ not cleared" : "✗ not saved")
+    say("IMDb", badLine())
   }
 
   // job.agreed is the old rating you agreed to change, or null.
@@ -1005,31 +1085,65 @@ async function runList(text, from) {
       // An old rating only showed up now, so nothing has been sent yet.
       keepImdbAwake()
       const agreed = await askToChange({ IMDb: result.current })
-      if (agreed === null) return
+      if (agreed === null) return say("IMDb", "not changed")
       if (!agreed) return say("IMDb", `kept ${result.current}`)
       job.agreed = result.current
       send = saveOnImdb
     }
   }
 
+  // Ends a save with a banner and a sound. If you are being taken back, it comes once you
+  // are there, as iOS may not show a banner from the app on screen. Gives false if it
+  // couldn't be shown.
+  async function announce(leaving = false) {
+    const { rating, lines } = job
+    const services = Object.keys(lines)
+    const all = word => services.length > 0 && services.every(s => lines[s].startsWith("✓ " + word))
+    if (!failed() && !services.some(s => lines[s].startsWith("✓"))) return true // nothing changed
+    if (job.trouble && !getKey(KEY_IMDB_SETUP)) return true // you only have to sign in first
+    const names = services.join(" and ")
+    try {
+      const n = new Notification()
+      n.identifier = "ratemovie" // so each one replaces the last
+      n.title = item.title
+      n.body = all("saved") ? `${rating} saved to ${names}`
+        : all("cleared") ? `Rating cleared on ${names}`
+        : services.map(s => `${s}: ${lines[s].replace(/^[✓✗] /, "")}`).join("\n") || "Something went wrong"
+      n.sound = failed() ? SOUND_FAILED : SOUND_SAVED
+      if (leaving) {
+        n.openURL = from.url
+        n.setTriggerDate(new Date(Date.now() + 2000))
+      }
+      await withTimeout(n.schedule(), 10000, "The banner")
+      return true
+    } catch (e) {
+      console.error(e)
+      return false
+    }
+  }
+
+  const toLetterboxd = () => job.services.includes("Letterboxd") && item.type === "movie"
+
+  // This only runs while the list is on screen, so what it draws has been seen.
   function savingRows() {
     const { rating, services, lines, question, trouble } = job
     const clearing = rating === null
+    job.seen = job.done
+    if (question) question.seen = true
     const rows = [
-      listRow(96, [
+      listRow(TITLE, [
         posterCell(item, 18),
-        { text: item.title, small: `${labelOf(item)} · ${item.year}`, width: 82, font: Font.boldSystemFont(19) },
+        { text: item.title, small: `${labelOf(item)} · ${item.year}`, width: 82, font: Font.boldSystemFont(18) },
       ]),
       clearing ? boldRow(56, "Clear rating", 22) : listRow(56, [
         { text: String(rating), width: 15, font: Font.boldSystemFont(26) },
-        { text: "★".repeat(rating), width: 85, font: Font.systemFont(20), color: Color.orange() },
+        { text: "★".repeat(rating), width: 85, font: Font.systemFont(20), color: STARS[rating - 1] },
       ]),
       headerRow(job.done ? "Finished" : clearing ? "Clearing" : "Saving"),
     ]
-    const toLetterboxd = services.includes("Letterboxd") && item.type === "movie"
     const shown = { ...lines }
     if (services.includes("Letterboxd")) {
-      shown.Letterboxd = !toLetterboxd ? "skipped, movies only"
+      shown.Letterboxd = !toLetterboxd() ? "skipped, movies only"
         : clearing ? "change it in the app" : `${rating / 2} stars, save it in the app`
     }
     for (const s of services) {
@@ -1051,9 +1165,16 @@ async function runList(text, from) {
         ...names.map(s => textRow(40, `${s}: ${question.old[s]} → ${clearing ? "none" : rating}`, 17)),
       )
       if (question.also) rows.push(textRow(40, `${question.also}: no rating yet, so ${rating} is saved either way`, 15, Color.gray()))
+      // Your answer closes the list too, unless IMDb's trouble has to be shown next.
+      const closes = !!from && !imdbIsOut()
+      const reply = yes => {
+        job.quick = closes
+        if (closes) open = false
+        question.answer(yes)
+      }
       rows.push(
-        boldRow(56, clearing ? "Clear it" : `Overwrite with ${rating}`, 20, BLUE, () => question.answer(true)),
-        boldRow(56, "Keep current", 20, BLUE, () => question.answer(false)),
+        boldRow(56, clearing ? "Clear it" : `Overwrite with ${rating}`, 20, BLUE, () => reply(true), closes),
+        boldRow(56, "Keep current", 20, BLUE, () => reply(false), closes),
       )
     }
 
@@ -1078,13 +1199,13 @@ async function runList(text, from) {
           closingText("Show the page and retry", "show"),
         )
       }
-      if (toLetterboxd) rows.push(closingText(clearing ? "Find it in Letterboxd" : "Open Letterboxd", "letterboxd"))
+      if (toLetterboxd()) rows.push(closingText(clearing ? "Find it in Letterboxd" : "Open Letterboxd", "letterboxd"))
       rows.push(closingText(from ? `Back to ${from.app}` : "Done", "back"))
     }
     return rows
   }
 
-  // ----- opening, closing and reopening -----
+  // ----- opening, closing and coming back -----
 
   // Links are searched straight away. Other clipboard text waits for your tap,
   // so nothing private is sent to TMDb by accident.
@@ -1092,29 +1213,46 @@ async function runList(text, from) {
     table = new UITable()
     table.showSeparators = true
     next = null
+    open = true
+    if (job) job.quick = false
     if (!job && isLink(text)) search()
     else draw()
     await table.present(true)
+    open = false
+    // Unless a tap closed it, wait a moment, in case that is only reported now.
+    if (!next && !(job && job.quick)) await sleep(300)
     latest++ // the list is closed, so nothing still under way may act on it
     if (fatal) throw fatal
     if (!job) break
 
-    if (!job.done) {
-      // Closed early. A question left unanswered means it isn't sent, and the rest
-      // finishes first. The list comes back only if something needs you.
-      if (job.question) job.question.answer(null)
-      await Promise.race([job.finished, new Promise(resolve => { job.reopen = resolve })])
-      job.reopen = null
-      if (!job.question && !job.trouble) break
-      continue
+    if (job.seen) {
+      if (next === "signin") {
+        await signInToImdb()
+        run(() => sendToImdb())
+      } else if (next === "show") {
+        const outcome = await showImdb(imdbIdOf(item.details), job.rating, job.agreed)
+        run(() => sendToImdb(outcome))
+      } else break
+      if (!from) continue // there is no app to go back to, so show how it goes
+      job.quick = true
+    } else if (job.question && !job.question.seen) {
+      continue // it came up while the list was closing
+    } else if (job.question) {
+      job.question.answer(null) // closed without an answer, so it isn't sent
     }
-    if (next === "signin") {
-      await signInToImdb()
-      run(() => sendToImdb())
-    } else if (next === "show") {
-      const outcome = await showImdb(imdbIdOf(item.details), job.rating, job.agreed)
-      run(() => sendToImdb(outcome))
-    } else break
+
+    // It is being saved with the list closed. The list comes back to ask you something,
+    // if something goes wrong, or if it takes long, unless you closed it yourself.
+    const asked = new Promise(resolve => { job.reopen = resolve })
+    const limit = job.quick ? PATIENCE_MS : 120000
+    await withTimeout(Promise.race([job.finished, asked]), limit, "Saving").catch(() => {})
+    job.reopen = null
+    if (!job.done) continue
+    if (failed()) announce()
+    else if (await announce(!!from)) {
+      if (job.quick && toLetterboxd()) next = "letterboxd"
+      break
+    }
   }
 
   if (next === "letterboxd") openInLetterboxd(item, job.rating, from ? from.url : "")
