@@ -59,18 +59,17 @@ Treat the token like a password: don't share it or post it in an issue. The scri
 
 In the Shortcuts app, create a shortcut named `Rate Movie`:
 
+Or Download it here: [Rate Movie iOS Shortcut](https://www.icloud.com/shortcuts/ecc60ce1b6cb4193871ae698cc9b8fce)
+
 1. In the shortcut's details, turn on **Show in Share Sheet**, and set it to receive **URLs** and **Text**.
 2. Set **If there's no input** to **Get Clipboard**.
-3. Add Scriptable's **Run Script** action and set it up like this:
+3. Add Scriptable's **Run Saved Script** action and set it up like this:
 
 | Setting | Value |
 |---|---|
 | Script | Rate Movie |
 | Input type | Text, with **Shortcut Input** in the field |
 | Allow Long Running | On |
-| Open When Run | On |
-
-If the script is a favourite in Scriptable, the script picker shows it as an icon at the top rather than in the list.
 
 ## Use
 
