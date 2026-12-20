@@ -1,6 +1,6 @@
 # RateMovie
 
-Rate or check your rating a movie or TV show once on your iPhone, and send the rating to **TMDb**, **IMDb** and **Letterboxd**.
+Rate a movie or TV show once on your iPhone, or check what you rated it, and send the rating to **TMDb**, **IMDb** and **Letterboxd**.
 
 It is a single script for [Scriptable](https://scriptable.app), a free iOS app that runs JavaScript. You can start it from the share sheet in [Callsheet](https://callsheetapp.com) or IMDb, or run it on its own and type a title.
 
@@ -16,9 +16,8 @@ I love movies and TV and have rated almost 2,000 titles. I have been manually ke
 - Shows what you have already rated the title on TMDb and IMDb.
 - Asks before overwriting a different rating, and sends nothing if the rating is the same.
 - Lets you tick which services to use, and remembers your choice.
-- Retries transient TMDb and poster requests, and caches details/posters briefly.
-- Validates the TMDb read-access token and handles the sign-in approval in a web view.
-- Can clear ratings on TMDb and IMDb; Letterboxd must be changed in its app.
+- Clears your rating from TMDb and IMDb, after asking first. Letterboxd ratings have to be changed in its app.
+- Tries again by itself if TMDb is slow or drops the connection.
 - Returns you to [Callsheet](https://callsheetapp.com) or IMDb afterwards, if you shared from those iOS apps.
 
 | Service | Movies | TV shows | How the rating is sent |
@@ -40,8 +39,10 @@ I love movies and TV and have rated almost 2,000 titles. I have been manually ke
 
 Either:
 
-- save `Rate Movie.js` to the **Scriptable** folder in iCloud Drive, or
-- tap **+** in Scriptable, paste in the contents of `Rate Movie.js`, and name the script `Rate Movie`.
+- download `RateMovie.js`, rename it to `Rate Movie.js` (with a space), and save it to the **Scriptable** folder in iCloud Drive, or
+- tap **+** in Scriptable, paste in the contents of `RateMovie.js`, and name the script `Rate Movie`.
+
+The name matters, because the shortcut looks for a script called `Rate Movie`.
 
 ### 2. Get a TMDb Read Access Token
 
@@ -84,7 +85,7 @@ Or Download it here: [Rate Movie iOS Shortcut](https://www.icloud.com/shortcuts/
 3. Answer the overwrite question if there is one.
 4. Tap the button to go back.
 
-To clear an existing rating, tick TMDb or IMDb on the ratings screen, then tap **Clear rating**. Letterboxd ratings must be cleared in the Letterboxd app.
+To clear a rating, tick TMDb or IMDb on the ratings screen, tap **Clear rating**, then confirm. This can't be undone. For Letterboxd, the script finds the film in the app and you change it there.
 
 To rate something else, tap **‹** on the ratings screen and type a title.
 
@@ -129,4 +130,4 @@ All names and trademarks belong to their owners.
 
 ## Licence
 
-[MIT](LICENSE.txt)
+[MIT](LICENSE)
