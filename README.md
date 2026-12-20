@@ -18,7 +18,8 @@ I love movies and TV and have rated almost 2,000 titles. I have been manually ke
 - Lets you tick which services to use, and remembers your choice.
 - Clears your rating from TMDb and IMDb, after asking first. Letterboxd ratings have to be changed in its app.
 - Tries again by itself if TMDb is slow or drops the connection.
-- Returns you to [Callsheet](https://callsheetapp.com) or IMDb afterwards, if you shared from those iOS apps.
+- Takes one tap from [Callsheet](https://callsheetapp.com) or IMDb: tap a rating, and it saves, takes you back to the app, and confirms with a notification and a sound.
+- Comes back to tell you, with a different sound, if something couldn't be saved.
 
 | Service | Movies | TV shows | How the rating is sent |
 |---|---|---|---|
@@ -61,6 +62,7 @@ Treat the token like a password: don't share it or post it in an issue. The scri
 1. Run the script and paste the token when asked.
 2. Approve the script on the TMDb page that opens, then close the page.
 3. Rate something. If IMDb is ticked, you will be offered an IMDb sign-in. Tick **Keep me signed in**, then close the page.
+4. Allow notifications when iOS asks for Scriptable. That is how you hear and see that a rating was saved.
 
 ### 4. Add it to the share sheet
 
@@ -81,13 +83,18 @@ Or Download it here: [Rate Movie iOS Shortcut](https://www.icloud.com/shortcuts/
 ## Use
 
 1. In [Callsheet](https://callsheetapp.com) or IMDb, open a title and tap **Share > Rate Movie**.
-2. Check the ticks, then tap a rating from 10 to 1.
-3. Answer the overwrite question if there is one.
-4. Tap the button to go back.
+2. Check the ticks, then tap a rating from 10 to 1. The list closes while it saves.
+3. You are taken back to the app, and a notification says where the rating was saved.
+
+If you had rated the title differently, it asks before overwriting. The list also comes back if something goes wrong, or if saving takes longer than 8 seconds. With Letterboxd ticked, a movie opens there once the other services are done.
+
+If you start the script on its own, the list stays open and shows the result. Tap **Done** to close it.
 
 To clear a rating, tick TMDb or IMDb on the ratings screen, tap **Clear rating**, then confirm. This can't be undone. For Letterboxd, the script finds the film in the app and you change it there.
 
 To rate something else, tap **‹** on the ratings screen and type a title.
+
+To change the sounds, edit `SOUND_SAVED` and `SOUND_FAILED` near the top of the script. Scriptable's documentation [lists the ones you can use](https://docs.scriptable.app/notification/).
 
 ## Privacy
 
@@ -108,6 +115,7 @@ To rate something else, tap **‹** on the ratings screen and type a title.
 |---|---|
 | The shortcut opens a blank page | Check that the **Run Script** action has Rate Movie selected |
 | "TMDb sign-in failed" | Close the list and run the script again to reconnect |
+| No notification or sound | Check that the phone isn't on silent or in a Focus, and that Scriptable may send notifications in the iOS Settings app |
 | "IMDb didn't save it", signed out | Tap **Sign in to IMDb and retry**, and tick **Keep me signed in** |
 | "IMDb didn't save it", other reasons | Tap **Show the page and retry**. You can also tap the star yourself while the page is open |
 
