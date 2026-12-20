@@ -2,7 +2,10 @@
 
 Rate or check your rating a movie or TV show once on your iPhone, and send the rating to **TMDb**, **IMDb** and **Letterboxd**.
 
-It is a single script for [Scriptable](https://scriptable.app), a free iOS app that runs JavaScript. You can start it from the share sheet in Callsheet or IMDb, or run it on its own and type a title.
+It is a single script for [Scriptable](https://scriptable.app), a free iOS app that runs JavaScript. You can start it from the share sheet in [Callsheet])(https://callsheetapp.com) or IMDb, or run it on its own and type a title.
+
+## Why ?
+I love movies and TV and have rated almost 2,000 titles. I have been manually keeping them in sync, each time having to open both IMDB and TMDb, often while I'm already in [Callsheet])(https://callsheetapp.com) (the fantastic movie app by [Casey Liss](https://github.com/cliss)). I also wanted to check what I'd rated a title while look in [Callsheet])(https://callsheetapp.com). This gives me a couple of taps to add or just check my ratings in a few seconds...
 
 > **Unofficial.** This is a personal project, not affiliated with any of the services it uses. Please read [IMDb and its terms](#imdb-and-its-terms) before using the IMDb option.
 
@@ -13,7 +16,7 @@ It is a single script for [Scriptable](https://scriptable.app), a free iOS app t
 - Shows what you have already rated the title on TMDb and IMDb.
 - Asks before overwriting a different rating, and sends nothing if the rating is the same.
 - Lets you tick which services to use, and remembers your choice.
-- Returns you to Callsheet or IMDb afterwards, if you shared from those iOS apps.
+- Returns you to [Callsheet])(https://callsheetapp.com) or IMDb afterwards, if you shared from those iOS apps.
 
 | Service | Movies | TV shows | How the rating is sent |
 |---|---|---|---|
