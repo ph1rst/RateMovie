@@ -16,6 +16,9 @@ I love movies and TV and have rated almost 2,000 titles. I have been manually ke
 - Shows what you have already rated the title on TMDb and IMDb.
 - Asks before overwriting a different rating, and sends nothing if the rating is the same.
 - Lets you tick which services to use, and remembers your choice.
+- Retries transient TMDb and poster requests, and caches details/posters briefly.
+- Validates the TMDb read-access token and handles the sign-in approval in a web view.
+- Can clear ratings on TMDb and IMDb; Letterboxd must be changed in its app.
 - Returns you to [Callsheet](https://callsheetapp.com) or IMDb afterwards, if you shared from those iOS apps.
 
 | Service | Movies | TV shows | How the rating is sent |
@@ -80,6 +83,8 @@ Or Download it here: [Rate Movie iOS Shortcut](https://www.icloud.com/shortcuts/
 2. Check the ticks, then tap a rating from 10 to 1.
 3. Answer the overwrite question if there is one.
 4. Tap the button to go back.
+
+To clear an existing rating, tick TMDb or IMDb on the ratings screen, then tap **Clear rating**. Letterboxd ratings must be cleared in the Letterboxd app.
 
 To rate something else, tap **‹** on the ratings screen and type a title.
 

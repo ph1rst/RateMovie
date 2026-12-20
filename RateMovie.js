@@ -1,6 +1,6 @@
 // Rate Movie: one 1-10 rating for a movie or TV show, sent to the services you tick.
 // Runs in Scriptable on iPhone. Secrets stay in the iOS Keychain.
-// Version 1.0.0 (20 December 2026)
+// Version 1.1.0 (20 December 2026)
 //
 // TMDb: official API.
 // IMDb: no official write API exists, so this loads the title's real IMDb page in
@@ -19,6 +19,11 @@ const KEY_IMDB_SETUP = "ratemovie.imdb.setup2"
 const SERVICES = ["TMDb", "IMDb", "Letterboxd"]
 const IMDB_LOAD_MS = 12000 // how long a page gets before it is reloaded, once
 const IMDB_CLEAR_MS = 2000 // how long "no rating" must hold before it is believed
+const NETWORK_RETRIES = 2
+const NETWORK_RETRY_MS = 500
+const DETAILS_CACHE_MS = 30000
+const detailsCache = new Map()
+const posterCache = new Map()
 
 // ---------- small helpers ----------
 
@@ -48,31 +53,60 @@ function withTimeout(promise, ms, what) {
   )
 }
 
+async function retryNetwork(work, what) {
+  let last
+  for (let attempt = 0; attempt <= NETWORK_RETRIES; attempt++) {
+    try {
+      return await work()
+    } catch (e) {
+      last = e
+      if ((e.status && e.status < 500 && e.status !== 429) || attempt === NETWORK_RETRIES) throw e
+      await sleep(NETWORK_RETRY_MS * (attempt + 1))
+      console.log(`${what}: retry ${attempt + 1}`)
+    }
+  }
+  throw last
+}
+
 // ---------- TMDb ----------
 
-async function tmdb(path, { params = {}, body = null } = {}) {
-  const query = Object.entries(params)
-    .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
-    .join("&")
-  const req = new Request(API + path + (query ? "?" + query : ""))
-  req.headers = {
-    Authorization: "Bearer " + getKey(KEY_TOKEN),
-    Accept: "application/json",
-    "Content-Type": "application/json;charset=utf-8",
-  }
-  if (body) {
-    req.method = "POST"
-    req.body = JSON.stringify(body)
-  }
-  const json = await req.loadJSON()
-  const status = req.response.statusCode
-  if (status >= 400 || json.success === false) {
-    const err = new Error(`TMDb: ${json.status_message || "HTTP " + status}`)
-    err.status = status
-    err.code = json.status_code
-    throw err
-  }
-  return json
+async function tmdb(path, { params = {}, body = null, method = body ? "POST" : "GET" } = {}) {
+  return retryNetwork(async () => {
+    const query = Object.entries(params)
+      .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+      .join("&")
+    const req = new Request(API + path + (query ? "?" + query : ""))
+    req.headers = {
+      Authorization: "Bearer " + getKey(KEY_TOKEN),
+      Accept: "application/json",
+      "Content-Type": "application/json;charset=utf-8",
+    }
+    req.method = method
+    if (body !== null) req.body = JSON.stringify(body)
+    let json = {}
+    try {
+      if (method === "DELETE") {
+        const text = await withTimeout(req.loadString(), 30000, "TMDb")
+        const status = req.response.statusCode
+        if (text && status < 400) {
+          try { json = JSON.parse(text) } catch (e) { json = {} }
+        }
+      } else {
+        json = await withTimeout(req.loadJSON(), 30000, "TMDb")
+      }
+    } catch (e) {
+      if (e.status) throw e
+      throw e
+    }
+    const status = req.response.statusCode
+    if (status >= 400 || json.success === false) {
+      const err = new Error(`TMDb: ${json.status_message || "HTTP " + status}`)
+      err.status = status
+      err.code = json.status_code
+      throw err
+    }
+    return json
+  }, "TMDb")
 }
 
 // Clears what failed so the next run asks again. Codes 3 and 17 mean the session
@@ -93,6 +127,10 @@ async function setUpTmdb() {
     if ((await a.presentAlert()) === -1) return false
     const token = a.textFieldValue(0).trim()
     if (!token) return false
+    if (!/^eyJ[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+$/.test(token)) {
+      await ask("Token not valid", "Paste the API Read Access Token, not the shorter API Key.", [], "OK")
+      return false
+    }
     Keychain.set(KEY_TOKEN, token)
   }
   if (!getKey(KEY_SESSION)) {
@@ -103,8 +141,18 @@ async function setUpTmdb() {
       ["Continue"]
     )
     if (go === -1) return false
-    await WebView.loadURL("https://www.themoviedb.org/authenticate/" + request_token)
-    const { session_id } = await tmdb("/authentication/session/new", { body: { request_token } })
+    const approval = new WebView()
+    await approval.loadURL("https://www.themoviedb.org/authenticate/" + request_token)
+    await approval.present(true)
+    let session_id
+    try {
+      ({ session_id } = await tmdb("/authentication/session/new", { body: { request_token } }))
+    } catch (e) {
+      if ([3, 17].includes(e.code)) {
+        e.message = "TMDb approval was not completed or has expired. Run the script again and approve the request."
+      }
+      throw e
+    }
     Keychain.set(KEY_SESSION, session_id)
   }
   return true
@@ -179,6 +227,12 @@ function imdbScript(id, action, rating, replaces) {
       pressed = press(buttons.filter(function (b) { return b && b.getClientRects().length; })[0] || buttons[0]);
     } else if (action === "star") {
       pressed = press(box && box.querySelector('button[aria-label="Rate ${rating}"]'));
+    } else if (action === "clear") {
+      var clear = box && box.querySelector('button[aria-label*="clear" i], button[aria-label*="remove" i]');
+      if (!clear && box) {
+        clear = all("button").filter(function (b) { return /clear|remove/i.test(b.textContent); })[0] || null;
+      }
+      pressed = press(clear);
     } else if (action === "send" && (shown === null || shown === ${replaces})) {
       pressed = press(box && box.querySelector(".ipc-rating-prompt__rate-button"));
     }
@@ -199,6 +253,7 @@ async function imdbDo(id, action = "look", rating = null, replaces = null) {
     const script = imdbScript(id, action, rating, replaces)
     state = JSON.parse(await withTimeout(imdbPage().evaluateJavaScript(script, false), 3000, "IMDb page"))
   } catch (e) { /* still loading, or paused */ }
+  if (state && state.shown !== null) state.shown = normalizeRating(state.shown)
   page.clearSince = state && !state.loading ? page.clearSince || Date.now() : 0
   return state
 }
@@ -247,6 +302,7 @@ async function readImdbPage(id) {
   await openOnImdb(id)
   let answer = null
   while (!answer) {
+    if (imdb.id !== id) return { why: "another title was opened", account: "unclear" }
     const state = await imdbDo(id)
     if (imdb.id !== id) return { why: "another title was opened", account: "unclear" }
     if (state && state.shown !== null) answer = { rating: state.shown }
@@ -308,6 +364,35 @@ async function saveOnImdb(id, rating, replaces) {
   return pressStars(id, rating, replaces)
 }
 
+async function clearOnImdb(id) {
+  await letImdbSleep()
+  if (imdb.id !== id) await openOnImdb(id)
+  const until = Date.now() + IMDB_LOAD_MS
+  let state = null
+  let openedAt = 0
+  let pressedClear = false
+  while (Date.now() < until) {
+    const action = state && state.box && !pressedClear
+      ? "clear"
+      : Date.now() - openedAt > 1500 && !state?.box ? "open" : "look"
+    state = await imdbDo(id, action)
+    if (state && state.found && !state.loading && state.shown === null &&
+        imdb.clearSince && Date.now() - imdb.clearSince >= IMDB_CLEAR_MS) {
+      return { ok: true, why: "cleared" }
+    }
+    if (state && state.account === "signed out") return { ok: false, why: "signed out", account: "signed out" }
+    if (state && state.pressed) {
+      if (action === "open") openedAt = Date.now()
+      if (action === "clear") {
+        pressedClear = true
+        imdb.clearSince = 0
+      }
+    }
+    await sleep(state && state.pressed ? 100 : 250)
+  }
+  return { ok: false, why: "the page never showed the rating as cleared", account: state ? state.account : "unclear" }
+}
+
 // Does it with the page on screen, so you can see where it stops and finish by
 // hand. Close the page to carry on.
 async function showAndSaveOnImdb(id, rating, replaces) {
@@ -323,11 +408,22 @@ async function showAndSaveOnImdb(id, rating, replaces) {
   return state && state.shown === rating ? { ok: true, why: "saved" } : result
 }
 
+async function showAndClearOnImdb(id) {
+  await letImdbSleep()
+  await openOnImdb(id, 2)
+  const closed = imdbPage().present(true)
+  const attempt = clearOnImdb(id)
+  await closed
+  return attempt
+}
+
 // Ends whatever is still going on with the page.
 async function leaveImdb() {
+  const pending = reading
   imdb = { id: null, tries: 0, startedAt: 0, clearSince: 0 }
   await letImdbSleep()
-  if (reading) await reading.result
+  if (pending) await pending.result
+  reading = null
 }
 
 // ---------- Letterboxd ----------
@@ -391,13 +487,20 @@ function splitYear(text) {
 }
 
 // Everything about one title in one request, with your rating and its IMDb id.
-const fetchDetails = (type, id) => tmdb(`/${type}/${id}`, {
-  params: {
-    append_to_response: "account_states,external_ids",
-    session_id: getKey(KEY_SESSION),
-    fresh: Date.now(), // TMDb replies may be reused for hours, with an old rating in them
-  },
-})
+const fetchDetails = async (type, id) => {
+  const key = `${type}/${id}`
+  const cached = detailsCache.get(key)
+  if (cached && Date.now() - cached.time < DETAILS_CACHE_MS) return cached.value
+  const value = await tmdb(`/${type}/${id}`, {
+    params: {
+      append_to_response: "account_states,external_ids",
+      session_id: getKey(KEY_SESSION),
+      fresh: Date.now(), // TMDb replies may be reused for hours, with an old rating in them
+    },
+  })
+  detailsCache.set(key, { time: Date.now(), value })
+  return value
+}
 
 // TMDb names the same things differently for movies and TV; make them match.
 function toTitle(type, t) {
@@ -454,7 +557,11 @@ async function findTitles(text) {
 }
 
 const imdbIdOf = details => details.external_ids?.imdb_id || details.imdb_id || null
-const tmdbRatingOf = details => details.account_states?.rated?.value || null
+const normalizeRating = value => {
+  const rating = Number(value)
+  return Number.isFinite(rating) && rating >= 1 && rating <= 10 ? rating : null
+}
+const tmdbRatingOf = details => normalizeRating(details.account_states?.rated?.value)
 const labelOf = t => (t.type === "tv" ? "TV show" : "Movie")
 
 async function rateOnTmdb(item, rating) {
@@ -463,7 +570,27 @@ async function rateOnTmdb(item, rating) {
       params: { session_id: getKey(KEY_SESSION) },
       body: { value: rating },
     })
+    detailsCache.delete(`${item.type}/${item.id}`)
+    if (!item.details.account_states) item.details.account_states = {}
+    item.details.account_states.rated = { value: rating }
     return "✓ saved"
+  } catch (e) {
+    const why = "✗ " + e.message.replace(/^TMDb: /, "")
+    if (e.status !== 401) return why
+    forgetTmdb(e)
+    return why + ". Run the script again to reconnect."
+  }
+}
+
+async function clearOnTmdb(item) {
+  try {
+    await tmdb(`/${item.type}/${item.id}/rating`, {
+      params: { session_id: getKey(KEY_SESSION) },
+      method: "DELETE",
+    })
+    detailsCache.delete(`${item.type}/${item.id}`)
+    if (item.details.account_states) item.details.account_states.rated = false
+    return "✓ cleared"
   } catch (e) {
     const why = "✗ " + e.message.replace(/^TMDb: /, "")
     if (e.status !== 401) return why
@@ -661,10 +788,15 @@ async function runList(text, from) {
     // Keep the posters, so that a redraw doesn't make them load again.
     await Promise.all(found.filter(t => t.poster).map(async t => {
       try {
-        t.image = await new Request("https://image.tmdb.org/t/p/w154" + t.poster).loadImage()
+        const key = "https://image.tmdb.org/t/p/w154" + t.poster
+        t.image = posterCache.get(key) || await retryNetwork(
+          () => withTimeout(new Request(key).loadImage(), 15000, "TMDb poster"),
+          "TMDb poster"
+        )
+        if (t.image) posterCache.set(key, t.image)
       } catch (e) { /* the icon stays */ }
     }))
-    if (found.some(t => t.image)) draw()
+    if (mine === latest && found.some(t => t.image)) draw()
   }
 
   // ----- ratings -----
@@ -766,6 +898,9 @@ async function runList(text, from) {
         { text: "★".repeat(n) + yours, width: 85, font: Font.systemFont(20), color: Color.orange() },
       ], () => rate(n)))
     }
+    if ((chosen.includes("TMDb") && onTmdb) || (chosen.includes("IMDb") && onImdb)) {
+      rows.push(boldRow(56, "Clear rating", 19, AMBER, () => rate(null)))
+    }
     return rows
   }
 
@@ -817,6 +952,30 @@ async function runList(text, from) {
 
   async function save() {
     const { rating, services } = job
+    if (rating === null) {
+      const sending = []
+      if (services.includes("TMDb")) {
+        if (!tmdbRatingOf(item.details)) say("TMDb", "✓ already clear")
+        else {
+          say("TMDb", "clearing…")
+          sending.push((async () => say("TMDb", await clearOnTmdb(item)))())
+        }
+      }
+      if (services.includes("IMDb")) {
+        const imdbId = imdbIdOf(item.details)
+        if (!imdbId) say("IMDb", "✗ TMDb has no IMDb link for this title")
+        else if (!getKey(KEY_IMDB_SETUP)) say("IMDb", "✗ not signed in")
+        else {
+          say("IMDb", "checking…")
+          const current = await readImdb(imdbId)
+          if (current.why) imdbFailed(current)
+          else if (current.rating === null) say("IMDb", "✓ already clear")
+          else sending.push(clearImdbNow())
+        }
+      }
+      await Promise.all(sending)
+      return
+    }
     const onTmdb = tmdbRatingOf(item.details)
     const imdbId = imdbIdOf(item.details)
     const old = {}
@@ -872,6 +1031,16 @@ async function runList(text, from) {
     say("IMDb", "✗ not saved")
   }
 
+  function finishImdbClear(result) {
+    if (result.ok) say("IMDb", "✓ cleared")
+    else imdbFailed(result)
+  }
+
+  async function clearImdbNow() {
+    say("IMDb", "clearing…")
+    finishImdbClear(await clearOnImdb(imdbIdOf(item.details)))
+  }
+
   // job.agreed is the old rating you agreed to overwrite, or null.
   async function sendToImdb(send = saveOnImdb) {
     const { rating } = job
@@ -900,15 +1069,17 @@ async function runList(text, from) {
         { text: item.title, small: `${labelOf(item)} · ${item.year}`, width: 82, font: Font.boldSystemFont(19) },
       ]),
       listRow(56, [
-        { text: String(rating), width: 15, font: Font.boldSystemFont(26) },
-        { text: "★".repeat(rating), width: 85, font: Font.systemFont(20), color: Color.orange() },
+        { text: rating === null ? "Clear" : String(rating), width: 30, font: Font.boldSystemFont(24) },
+        { text: rating === null ? "" : "★".repeat(rating), width: 70, font: Font.systemFont(20), color: Color.orange() },
       ]),
       headerRow(job.done ? "Finished" : "Saving"),
     ]
     const toLetterboxd = services.includes("Letterboxd") && item.type === "movie"
     const shown = { ...lines }
     if (services.includes("Letterboxd")) {
-      shown.Letterboxd = toLetterboxd ? `${rating / 2} stars, save it in the app` : "skipped, movies only"
+      shown.Letterboxd = rating === null
+        ? "not cleared; Letterboxd must be changed in the app"
+        : toLetterboxd ? `${rating / 2} stars, save it in the app` : "skipped, movies only"
     }
     for (const s of services) {
       const line = shown[s] || "waiting…"
@@ -987,10 +1158,15 @@ async function runList(text, from) {
     }
     if (next === "signin") {
       await signInToImdb()
-      run(() => sendToImdb())
+      run(() => job.rating === null ? clearImdbNow() : sendToImdb())
     } else if (next === "show") {
-      const result = await showAndSaveOnImdb(imdbIdOf(item.details), job.rating, job.agreed)
-      run(() => sendToImdb(async () => result))
+      if (job.rating === null) {
+        const result = await showAndClearOnImdb(imdbIdOf(item.details))
+        run(async () => finishImdbClear(result))
+      } else {
+        const result = await showAndSaveOnImdb(imdbIdOf(item.details), job.rating, job.agreed)
+        run(() => sendToImdb(async () => result))
+      }
     } else break
   }
 
