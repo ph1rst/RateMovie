@@ -37,11 +37,17 @@ Either:
 - save `Rate Movie.js` to the **Scriptable** folder in iCloud Drive, or
 - tap **+** in Scriptable, paste in the contents of `Rate Movie.js`, and name the script `Rate Movie`.
 
-### 2. Get a TMDb token
+### 2. Get a TMDb Read Access Token
 
-1. Sign in to TMDb and open [Settings > API](https://www.themoviedb.org/settings/api).
-2. Request an API key if you don't have one.
-3. Copy the **API Read Access Token**. This is the long one, not the short API key.
+TMDb gives each user their own free token, which lets the script search for titles and save your ratings.
+
+1. Create a free account at [themoviedb.org](https://www.themoviedb.org/signup), or sign in. This is easiest in a web browser.
+2. Open **Settings > API**, or go straight to [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api).
+3. If you don't have an API key yet, request one. Choose personal use, fill in the short form and accept the terms. For the description, something like "Personal script to rate movies from my iPhone" is fine.
+4. The page then shows two codes. Copy the **API Read Access Token**, the very long one that starts with `eyJ`. Don't use the shorter **API Key**, as it won't work here.
+5. Paste the token into Rate Movie when it asks on the first run.
+
+Treat the token like a password: don't share it or post it in an issue. The script keeps it in your iPhone's Keychain, so you only enter it once.
 
 ### 3. Run it once
 
