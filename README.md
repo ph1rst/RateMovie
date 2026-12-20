@@ -16,7 +16,7 @@ I love movies and TV and have rated almost 2,000 titles. I have been manually ke
 - Shows what you have already rated the title on TMDb and IMDb.
 - Asks before overwriting a different rating, and sends nothing if the rating is the same.
 - Lets you tick which services to use, and remembers your choice.
-- Returns you to [Callsheet])(https://callsheetapp.com) or IMDb afterwards, if you shared from those iOS apps.
+- Returns you to [Callsheet](https://callsheetapp.com) or IMDb afterwards, if you shared from those iOS apps.
 
 | Service | Movies | TV shows | How the rating is sent |
 |---|---|---|---|
@@ -76,7 +76,7 @@ Or Download it here: [Rate Movie iOS Shortcut](https://www.icloud.com/shortcuts/
 
 ## Use
 
-1. In Callsheet or IMDb, open a title and tap **Share > Rate Movie**.
+1. In [Callsheet](https://callsheetapp.com) or IMDb, open a title and tap **Share > Rate Movie**.
 2. Check the ticks, then tap a rating from 10 to 1.
 3. Answer the overwrite question if there is one.
 4. Tap the button to go back.
@@ -88,7 +88,7 @@ To rate something else, tap **‹** on the ratings screen and type a title.
 - The script contains no keys or passwords. Your TMDb token and session are kept in the iOS Keychain.
 - You type your IMDb password into IMDb's own page. The script never reads or stores it.
 - There is no server and no analytics. The script only talks to TMDb and IMDb, and opens other apps by link.
-- Clipboard text is not sent anywhere until you tap **Search**. The exception is a Callsheet, IMDb or TMDb link, which is looked up straight away.
+- Clipboard text is not sent anywhere until you tap **Search**. The exception is a [Callsheet](https://callsheetapp.com), IMDb or TMDb link, which is looked up straight away.
 
 ## Limits
 
@@ -118,7 +118,7 @@ IMDb has no public API for submitting ratings. This script loads the title's pag
 - This product uses the TMDB API but is not endorsed or certified by TMDB. Title data and posters come from [TMDB](https://www.themoviedb.org).
 - Letterboxd opens through its published [x-callback-url links](https://github.com/Letterboxd/letterboxd-ios-x-callback-url).
 - Runs in [Scriptable](https://scriptable.app) by Simon B. Støvring.
-- Works with links from [Callsheet](https://callsheetapp.com) by Casey Liss.
+- Works with links from [Callsheet](https://callsheetapp.com) by [Casey Liss](https://github.com/cliss).
 
 All names and trademarks belong to their owners.
 
